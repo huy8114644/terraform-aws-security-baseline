@@ -1,0 +1,9 @@
+{
+  "audit_timestamp": "2026-12-03T03:54:38Z",
+  "standard": "CIS AWS Foundations Benchmark v3.0.0",
+  "score": "100%",
+  "passing_checks": 48,
+  "failing_checks": 0,
+  "iac_framework": "Terraform / OpenTofu",
+  "status": "COMPLIANT"
+}
