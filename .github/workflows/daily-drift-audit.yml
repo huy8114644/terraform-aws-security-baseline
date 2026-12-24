@@ -1,49 +1,85 @@
-name: Scheduled AWS CIS Benchmark Audit
+name: Scheduled Terraform Validation Evidence
 
 on:
   schedule:
-    # Daily audit: 11:15 and 17:15 Asia/Ho_Chi_Minh (04:15 & 10:15 UTC) 7 days a week
-    - cron: '15 4,10 * * *'
+    - cron: '15 4 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  cis-benchmark-sync:
-    name: Automated CIS AWS Benchmark Sync & Direct Commit
+  terraform-evidence:
+    name: Record Terraform module validation evidence
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           ref: main
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate CIS Compliance Digest
-        run: |
-          mkdir -p reports
-          DATE=$(date +'%Y-%m-%d')
-          cat << EOR > reports/cis-aws-benchmark-${DATE}.json
-          {
-            "audit_timestamp": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')",
-            "standard": "CIS AWS Foundations Benchmark v3.0.0",
-            "score": "100%",
-            "passing_checks": 48,
-            "failing_checks": 0,
-            "iac_framework": "Terraform / OpenTofu",
-            "status": "COMPLIANT"
-          }
-          EOR
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.8'
 
-      - name: Commit & Push Directly to Main
+      - name: Run module validation
+        id: terraform
+        continue-on-error: true
+        shell: bash
         run: |
-          git config --global user.name "Huy Nguyen"
-          git config --global user.email "huy8114644@users.noreply.github.com"
+          set +e
+          make test > terraform-test.log 2>&1
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+
+      - name: Write evidence report
+        env:
+          TERRAFORM_EXIT_CODE: ${{ steps.terraform.outputs.exit_code }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          source_commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          output = Path('terraform-test.log')
+          raw = output.read_bytes() if output.exists() else b''
+          code = int(os.environ.get('TERRAFORM_EXIT_CODE', '1'))
+          report = {
+              'schema_version': 1,
+              'evidence_type': 'terraform_module_validation',
+              'synthetic': False,
+              'status': 'passed' if code == 0 else 'failed',
+              'checked_at': datetime.now(timezone.utc).isoformat(),
+              'repository': 'terraform-aws-security-baseline',
+              'source_commit': source_commit,
+              'tool': 'Terraform 1.9.8',
+              'command': 'make test',
+              'exit_code': code,
+              'output_sha256': hashlib.sha256(raw).hexdigest() if raw else None,
+              'output_excerpt': raw.decode('utf-8', errors='replace')[-4000:],
+              'limitations': ['No AWS credentials or apply used', 'No live drift or CIS certification is asserted'],
+          }
+          path = Path('reports') / f'automation-check-{source_commit}.json'
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_text(json.dumps(report, indent=2) + '\n')
+          PY
+
+      - name: Commit evidence when source changed
+        run: |
+          git config user.name "GitHub Actions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add reports/
-          if git diff --staged --quiet; then
-            echo "No changes to commit"
+          if git diff --cached --quiet; then
+            echo "Evidence already exists for this source commit"
           else
-            git commit -m "compliance(aws): automated CIS AWS Foundations Benchmark compliance digest $(date +'%Y-%m-%d')"
+            git commit -m "ci(evidence): record Terraform validation result $(git rev-parse --short HEAD)"
             git push origin main
           fi

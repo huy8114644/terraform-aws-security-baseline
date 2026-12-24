@@ -39,7 +39,7 @@ flowchart LR
   Root -. optional external GitOps .-> Platform[Application delivery]
 ```
 
-The workflow runs formatting, module validation and security scans without AWS credentials. Checkov and tfsec currently use `soft_fail: true`, so security findings do not fail those jobs; Checkov SARIF upload also permits failure. TFLint runs through local `make lint` but is absent from the current workflow, which has no scheduled trigger. Local `make scan` fails on findings and differs from CI. There is no apply, deployment, live drift detection, or demonstrated GitOps integration. The historical files in [`reports/`](reports/README.md) contain constant scores from a retired generator, not audit results. The workflow no longer generates or commits those claims. A green workflow does not certify CIS conformance or clean security scans.
+The workflow runs formatting, module validation and security scans without AWS credentials. Checkov and tfsec currently use `soft_fail: true`, so security findings do not fail those jobs; Checkov SARIF upload also permits failure. TFLint runs through local `make lint` but is absent from the current workflow, which has no scheduled trigger. Local `make scan` fails on findings and differs from CI. There is no apply, deployment, or demonstrated GitOps integration. The scheduled `daily-drift-audit.yml` workflow records source-commit-keyed `make test` evidence with command output and exit status. The historical files in [`reports/`](reports/README.md) contain constant scores from a retired generator, not audit results. A green workflow does not certify CIS conformance or clean security scans.
 
 ## Inputs
 
