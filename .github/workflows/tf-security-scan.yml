@@ -2,7 +2,7 @@ name: Terraform Security & Compliance Scan
 
 on:
   push:
-    branches: [ main, 'auto/**' ]
+    branches: [ main ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
