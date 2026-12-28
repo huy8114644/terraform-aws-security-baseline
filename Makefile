@@ -7,7 +7,7 @@ TFLINT ?= tflint
 CHECKOV ?= checkov
 TFSEC ?= tfsec
 ROOT_DIR ?=
-MODULES := modules/eks modules/guardduty modules/s3 modules/vpc modules/waf
+MODULES := modules/eks modules/guardduty modules/kms modules/s3 modules/vpc modules/waf
 
 .PHONY: help fmt lint validate test scan plan clean
 
@@ -38,6 +38,12 @@ validate:
 	done
 
 test: fmt validate
+	@for module in $(MODULES); do \
+		if [ -d "$$module/tests" ]; then \
+			echo "Running native Terraform tests in $$module"; \
+			$(TERRAFORM) -chdir="$$module" test; \
+		fi; \
+	done
 
 scan:
 	@command -v $(firstword $(CHECKOV)) >/dev/null || { echo 'ERROR: Checkov is required' >&2; exit 127; }

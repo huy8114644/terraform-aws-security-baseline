@@ -1,4 +1,4 @@
-name: Scheduled Terraform Validation Evidence
+name: Scheduled Terraform Validation Audit
 
 on:
   schedule:
@@ -6,80 +6,47 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  terraform-evidence:
-    name: Record Terraform module validation evidence
+  terraform-audit:
+    name: Terraform 1.9.8 format, validate & unit tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: main
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.9.8'
 
-      - name: Run module validation
+      - name: Run Terraform format, module validation and native tests
         id: terraform
-        continue-on-error: true
         shell: bash
         run: |
-          set +e
-          make test > terraform-test.log 2>&1
-          code=$?
-          set -e
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          exit "$code"
+          set -o pipefail
+          make test 2>&1 | tee terraform-test.log
 
-      - name: Write evidence report
-        env:
-          TERRAFORM_EXIT_CODE: ${{ steps.terraform.outputs.exit_code }}
+      - name: Publish job summary
+        if: always()
         run: |
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          import subprocess
-          from datetime import datetime, timezone
-          from pathlib import Path
+          {
+            echo "## Scheduled Terraform Validation Summary"
+            echo ""
+            echo "- **Outcome:** \`${{ steps.terraform.outcome }}\`"
+            echo "- **Terraform:** \`1.9.8\`"
+            echo "- **Commit:** \`${{ github.sha }}\`"
+            echo ""
+            echo '```text'
+            tail -n 35 terraform-test.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          source_commit = subprocess.check_output(['git', 'log', '-1', '--format=%H', '--', '.', ':(exclude)reports/**'], text=True).strip()
-          output = Path('terraform-test.log')
-          raw = output.read_bytes() if output.exists() else b''
-          code = int(os.environ.get('TERRAFORM_EXIT_CODE', '1'))
-          report = {
-              'schema_version': 1,
-              'evidence_type': 'terraform_module_validation',
-              'synthetic': False,
-              'status': 'passed' if code == 0 else 'failed',
-              'checked_at': datetime.now(timezone.utc).isoformat(),
-              'repository': 'terraform-aws-security-baseline',
-              'source_commit': source_commit,
-              'tool': 'Terraform 1.9.8',
-              'command': 'make test',
-              'exit_code': code,
-              'output_sha256': hashlib.sha256(raw).hexdigest() if raw else None,
-              'output_excerpt': raw.decode('utf-8', errors='replace')[-4000:],
-              'limitations': ['No AWS credentials or apply used', 'No live drift or CIS certification is asserted'],
-          }
-          path = Path('reports') / f'automation-check-{source_commit}.json'
-          path.parent.mkdir(parents=True, exist_ok=True)
-          path.write_text(json.dumps(report, indent=2) + '\n')
-          PY
-
-      - name: Commit evidence when source changed
-        run: |
-          git config user.name "GitHub Actions"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add reports/
-          if git diff --cached --quiet; then
-            echo "Evidence already exists for this source commit"
-          else
-            git commit -m "ci(evidence): record Terraform validation result $(git rev-parse --short HEAD)"
-            git push origin main
-          fi
+      - name: Upload Terraform audit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-validation-audit
+          path: terraform-test.log
+          retention-days: 30

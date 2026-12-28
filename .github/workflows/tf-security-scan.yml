@@ -2,19 +2,20 @@ name: Terraform Security & Compliance Scan
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'auto/**' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   validate:
-    name: Terraform Lint & Provider Validation
+    name: Terraform Lint, Validation & Native Tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -27,23 +28,21 @@ jobs:
       - name: Validate Formatting
         run: terraform fmt -check -recursive
 
-      - name: Validate Terraform Modules
-        run: |
-          for module in modules/eks modules/guardduty modules/s3 modules/vpc modules/waf; do
-            echo "==> Initializing and validating $module..."
-            terraform -chdir="$module" init -backend=false -input=false
-            terraform -chdir="$module" validate
-          done
+      - name: Validate Modules & Run Native .tftest.hcl Suites
+        run: make test
 
   checkov-scan:
     name: Checkov IaC Security Gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
       - name: Run Checkov Static Analysis
-        uses: bridgecrewio/checkov-action@master
+        uses: bridgecrewio/checkov-action@v12
         with:
           framework: terraform
           output_format: sarif
@@ -52,20 +51,31 @@ jobs:
 
       - name: Upload Checkov SARIF to GitHub Security Tab
         uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        if: always() && hashFiles('checkov.sarif') != ''
         with:
           sarif_file: checkov.sarif
           category: checkov-iac
-        continue-on-error: true
 
   tfsec-scan:
     name: tfsec Security Scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Run tfsec
+      - name: Run tfsec (SARIF)
         uses: aquasecurity/tfsec-action@v1.0.3
         with:
+          format: sarif
+          sarif_file: tfsec.sarif
           soft_fail: true
+
+      - name: Upload tfsec SARIF to GitHub Security Tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('tfsec.sarif') != ''
+        with:
+          sarif_file: tfsec.sarif
+          category: tfsec-iac
